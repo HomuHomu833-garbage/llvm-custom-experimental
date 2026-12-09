@@ -103,7 +103,7 @@ jobs:
           PUB_REPO="${PUB_REPO:-${PUB_OWNER:+$PUB_OWNER/llvm-custom}}"
           PUB_REPO="${PUB_REPO:-${{ github.repository }}}"
           PUB_OWNER="${PUB_OWNER:-${{ github.repository_owner }}}"
-          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/llvm-builder:latest"
+          IMAGE="ghcr.io/homuhomu833/llvm-builder:latest"
           docker run --rm \
             -v "/mnt/build:/work" -w /work --user "$(id -u):$(id -g)" \
             -e HOME=/work \
