@@ -619,6 +619,12 @@ if [ "$LLVM_LTO" != OFF ] &&
   log "LTO: soft-float mips, lld rejects the LTO objects, building without"
   LLVM_LTO=OFF
 fi
+# 32-bit powerpc from r29: lld links with "undefined symbol: _GLOBAL_OFFSET_TABLE_"
+# against the ThinLTO objects.
+if [ "$LLVM_LTO" != OFF ] && [ "${NDK_VERSION:-0}" -ge 29 ] && [ "${TARGET%%-*}" = powerpc ]; then
+  log "LTO: 32-bit powerpc from r29, lld cannot resolve _GLOBAL_OFFSET_TABLE_, building without"
+  LLVM_LTO=OFF
+fi
 # Hexagon before r26 (LLVM 11-15): ThinLTO drops the one out-of-line definition of
 # the BPFCoreSharedInfo constexpr members and clang-check fails to link. C++17 makes
 # them inline in every user. Without LTO, X86 FastISel crashes on a misaligned load.
