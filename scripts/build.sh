@@ -260,10 +260,10 @@ case "$PLATFORM" in
     # thread-local access). local-exec never emits the sequence.
     case "$TARGET" in
       *x32) CROSS_CFLAGS="$CROSS_CFLAGS -ftls-model=local-exec"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -ftls-model=local-exec" ;;
-      # mips64 musl: an initial-exec access read its GOT slot through a register
+      # mips64 n64: an initial-exec access read its GOT slot through a register
       # that no longer held the GOT base, so ld.lld crashed on its first link.
-      # The executables are static, local-exec needs no GOT.
-      mips64*-linux-musl*) CROSS_CFLAGS="$CROSS_CFLAGS -ftls-model=local-exec"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -ftls-model=local-exec" ;;
+      # The executables are non-PIC with no shared libraries, local-exec needs no GOT.
+      mips64*-linux-musl* | mips64*-linux-gnuabi64) CROSS_CFLAGS="$CROSS_CFLAGS -ftls-model=local-exec"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -ftls-model=local-exec" ;;
     esac
     ;;
   bsd)
@@ -340,6 +340,20 @@ case "$PLATFORM" in
   *) echo "Unknown PLATFORM='$PLATFORM'" >&2; exit 1 ;;
 esac
 export CROSS_CC CROSS_CXX CROSS_AR CROSS_RANLIB CROSS_STRIP CROSS_OBJCOPY CROSS_LD
+
+# Linux and BSD: link mimalloc into every executable in place of libc's malloc. musl's
+# takes a global lock, so a threaded lld or clang crawled on it.
+MIMALLOC_VERSION=2.2.4
+LLVM_EXE_LDFLAGS=""
+if { [ "$PLATFORM" = linux ] || [ "$PLATFORM" = bsd ]; } && [ "${TARGET%%-*}" != sparc64 ]; then
+  MI_SRC="$ROOTDIR/mimalloc-$MIMALLOC_VERSION"
+  [ -f "$MI_SRC/src/static.c" ] || fetch_unpack "https://github.com/microsoft/mimalloc/archive/refs/tags/v$MIMALLOC_VERSION.tar.gz" \
+    "$ROOTDIR/mimalloc.tar.gz" "$ROOTDIR"
+  mkdir -p "$BUILD_DIR"
+  "$CROSS_CC" $CROSS_CFLAGS -O2 -DNDEBUG -DMI_MALLOC_OVERRIDE -Wno-date-time -ftls-model=local-exec \
+    -I"$MI_SRC/include" -c "$MI_SRC/src/static.c" -o "$BUILD_DIR/mimalloc.o"
+  LLVM_EXE_LDFLAGS=" $BUILD_DIR/mimalloc.o"
+fi
 
 # Extra cmake flags for zstd + LLVM: env-supplied plus Darwin SDK/libtool/arch
 # pins so CMake doesn't probe a host Xcode. Other platforms need none.
@@ -605,6 +619,12 @@ if [ "$LLVM_LTO" != OFF ] &&
   log "LTO: soft-float mips, lld rejects the LTO objects, building without"
   LLVM_LTO=OFF
 fi
+# 32-bit powerpc from r29: lld links with "undefined symbol: _GLOBAL_OFFSET_TABLE_"
+# against the ThinLTO objects.
+if [ "$LLVM_LTO" != OFF ] && [ "${NDK_VERSION:-0}" -ge 29 ] && [ "${TARGET%%-*}" = powerpc ]; then
+  log "LTO: 32-bit powerpc from r29, lld cannot resolve _GLOBAL_OFFSET_TABLE_, building without"
+  LLVM_LTO=OFF
+fi
 # Hexagon before r26 (LLVM 11-15): ThinLTO drops the one out-of-line definition of
 # the BPFCoreSharedInfo constexpr members and clang-check fails to link. C++17 makes
 # them inline in every user. Without LTO, X86 FastISel crashes on a misaligned load.
@@ -856,7 +876,7 @@ args=(
   -DCMAKE_C_COMPILER="$CROSS_CC" -DCMAKE_CXX_COMPILER="$CROSS_CXX" -DCMAKE_ASM_COMPILER="$CROSS_CC"
   -DCMAKE_LINKER="$CROSS_LD" -DCMAKE_AR="$CROSS_AR" -DCMAKE_RANLIB="$CROSS_RANLIB"
   -DCMAKE_STRIP="$CROSS_STRIP"
-  -DCMAKE_EXE_LINKER_FLAGS="$LLVM_LDFLAGS"
+  -DCMAKE_EXE_LINKER_FLAGS="$LLVM_LDFLAGS$LLVM_EXE_LDFLAGS"
   -DCMAKE_SHARED_LINKER_FLAGS="$LLVM_LDFLAGS"
   -DCMAKE_MODULE_LINKER_FLAGS="$LLVM_LDFLAGS"
   -DLLVM_ENABLE_PROJECTS="$PROJECTS"
