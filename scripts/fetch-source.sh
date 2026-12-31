@@ -452,8 +452,9 @@ if [ -f "$_perf_helper" ] &&
   log "profdata: forcing one llvm-profdata merge thread"
 fi
 
-# r20 (LLVM 8) has one Python 2 lambda left in it.
-[ -f "$_perf_helper" ] && sed -i 's/lambda (_,n): -n)/lambda kv: -kv[1])/' "$_perf_helper"
+# r20 (LLVM 8) still has Python 2 code here: a tuple lambda, and output read as text.
+[ -f "$_perf_helper" ] && sed -i -e 's/lambda (_,n): -n)/lambda kv: -kv[1])/' \
+  -e 's/stderr=subprocess.STDOUT, env=env).strip()$/stderr=subprocess.STDOUT, env=env, universal_newlines=True).strip()/' "$_perf_helper"
 
 # arm64ec defines __x86_64__ but cannot assemble x86 inline asm. Newer trees
 # carry host-arm64ec-not-x86.patch; older ones get the same guard here.
