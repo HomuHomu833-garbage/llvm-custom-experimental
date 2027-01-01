@@ -348,6 +348,28 @@ case "$TARGET" in
           /opt/zig/lib/compiler_rt/int_from_float.zig ;;
 esac
 case "$TARGET" in loongarch64-*f32) CROSS_CFLAGS="$CROSS_CFLAGS -fno-strict-float-cast-overflow"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -fno-strict-float-cast-overflow" ;; esac
+# mipsf32 defaults to MIPS I, where LLVM cannot select an f64 load; MIPS II can.
+case "$PLATFORM-$TARGET" in linux-mipsf32*|bsd-mipsf32*)
+  CROSS_CFLAGS="$CROSS_CFLAGS -mcpu=mips2"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -mcpu=mips2" ;;
+esac
+# zig's MIPS r6 backend: compact branches run out of range, tail calls and some
+# files hit unencodable instructions (retried at -O0).
+case "$TARGET" in mips*r6*)
+  _f="-mllvm -mips-compact-branches=never -fno-optimize-sibling-calls"
+  CROSS_CFLAGS="$CROSS_CFLAGS $_f"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS $_f"
+  mkdir -p "$ROOTDIR/.r6"
+  for _c in CROSS_CC CROSS_CXX; do
+    printf '#!/bin/sh\n"%s" "$@" || exec "%s" "$@" -O0\n' "${!_c}" "${!_c}" > "$ROOTDIR/.r6/$_c"
+    chmod +x "$ROOTDIR/.r6/$_c"; printf -v "$_c" %s "$ROOTDIR/.r6/$_c"
+  done
+  # r6 musl: optimized complex double selects emit pre-r6 instructions.
+  case "$TARGET" in *musl*)
+    for f in complex/cacosh complex/cexp complex/csqrt math/j0 math/j1 math/j1f; do
+      f="$(dirname "$(command -v zig)")/lib/libc/musl/src/$f.c"
+      grep -q 'pragma clang optimize off' "$f" || sed -i '1i #pragma clang optimize off' "$f"
+    done ;;
+  esac ;;
+esac
 export CROSS_CC CROSS_CXX CROSS_AR CROSS_RANLIB CROSS_STRIP CROSS_OBJCOPY CROSS_LD
 
 # Linux and BSD: link mimalloc into every executable in place of libc's malloc. musl's
