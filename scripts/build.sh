@@ -251,6 +251,11 @@ case "$PLATFORM" in
                   sed -i -e 's/^\(\s*\)static thread_local __cxa_eh_globals eh_globals;/\1_NDK_TLS_IE static thread_local __cxa_eh_globals eh_globals;/' \
                          -e 's/^\(\s*\)__thread \(DtorList\* dtors = nullptr;\|bool dtors_alive = false;\)/\1_NDK_TLS_IE __thread \2/' \
                          -e '0,/^#include/s//#if defined(__hexagon__)\n#define _NDK_TLS_IE __attribute__((tls_model("initial-exec")))\n#else\n#define _NDK_TLS_IE\n#endif\n#include/' "$_f"
+                  # zig builds libc++abi without long calls, and this one lands out of reach.
+                  case "$_f" in *cxa_thread_atexit.cpp)
+                    sed -i '1i #pragma clang attribute push(__attribute__((target("long-calls"))), apply_to = function)' "$_f"
+                    echo '#pragma clang attribute pop' >> "$_f" ;;
+                  esac
                 done
               fi ;;
       *)      CROSS_LDFLAGS="-static-libstdc++ -static-libgcc" ;;
@@ -369,6 +374,32 @@ case "$TARGET" in mips*r6*)
       grep -q 'pragma clang optimize off' "$f" || sed -i '1i #pragma clang optimize off' "$f"
     done ;;
   esac ;;
+esac
+# zig 0.18 compiler_rt exports only the __aeabi_* names on ARM, but the MLGO
+# (XLA AOT) objects call the GNU soft-float ones.
+case "$PLATFORM-$TARGET" in linux-arm*hf|bsd-arm*hf) ;; linux-arm*|bsd-arm*)
+  cat > "$ROOTDIR/softfp.c" <<'C'
+#define W __attribute__((weak))
+W float __addsf3(float a, float b) { return a + b; }
+W float __subsf3(float a, float b) { return a - b; }
+W float __mulsf3(float a, float b) { return a * b; }
+W float __divsf3(float a, float b) { return a / b; }
+W int __eqsf2(float a, float b) { return a == b ? 0 : 1; }
+W int __nesf2(float a, float b) { return a == b ? 0 : 1; }
+W int __ltsf2(float a, float b) { return a < b ? -1 : a == b ? 0 : 1; }
+W int __lesf2(float a, float b) { return a < b ? -1 : a == b ? 0 : 1; }
+W int __gtsf2(float a, float b) { return a > b ? 1 : a == b ? 0 : -1; }
+W int __gesf2(float a, float b) { return a > b ? 1 : a == b ? 0 : -1; }
+W int __unordsf2(float a, float b) { return a != a || b != b; }
+W float __floatsisf(int a) { return a; }
+W float __floatdisf(long long a) { return a; }
+W float __floatunsisf(unsigned a) { return a; }
+W float __floatundisf(unsigned long long a) { return a; }
+W int __fixsfsi(float a) { return a; }
+W long long __fixsfdi(float a) { return a; }
+C
+  "$CROSS_CC" $CROSS_CFLAGS -O2 -c "$ROOTDIR/softfp.c" -o "$ROOTDIR/softfp.o"
+  CROSS_LDFLAGS="$CROSS_LDFLAGS $ROOTDIR/softfp.o" ;;
 esac
 export CROSS_CC CROSS_CXX CROSS_AR CROSS_RANLIB CROSS_STRIP CROSS_OBJCOPY CROSS_LD
 
