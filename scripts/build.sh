@@ -242,9 +242,9 @@ case "$PLATFORM" in
               # Give everything the initial-exec model a static link resolves to,
               # including zig's PIC libc++abi (the same edit as make-ndk.sh).
               if [ "$TARGET" = hexagon-linux-musl ]; then
-                # Without LTO lld is past the +-8 MiB reach of a direct call. The cpu
-                # feature, unlike -mlong-calls, reaches zig's own runtime libraries too.
-                CROSS_CFLAGS="$CROSS_CFLAGS -ftls-model=initial-exec -mcpu=baseline+long_calls"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -ftls-model=initial-exec -mcpu=baseline+long_calls"
+                # Without LTO lld is past the +-8 MiB reach of a direct call. zig 0.18
+                # dropped its long_calls cpu feature, so pass clang's flag.
+                CROSS_CFLAGS="$CROSS_CFLAGS -ftls-model=initial-exec -mlong-calls"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -ftls-model=initial-exec -mlong-calls"
                 for _f in "$(dirname "$(command -v zig)")"/lib/libcxxabi/src/cxa_exception_storage.cpp \
                           "$(dirname "$(command -v zig)")"/lib/libcxxabi/src/cxa_thread_atexit.cpp; do
                   [ -f "$_f" ] && ! grep -q _NDK_TLS_IE "$_f" || continue
@@ -339,6 +339,15 @@ case "$PLATFORM" in
     ;;
   *) echo "Unknown PLATFORM='$PLATFORM'" >&2; exit 1 ;;
 esac
+# zig builds musl and compiler_rt from source; on lp64f LLVM crashes selecting
+# fptoui from double to i32, so go through 64 bits and linking segfaults.
+case "$TARGET" in
+      loongarch64-*f32)
+        sed -i 's/^\t\t\*z = y;$/\t\t*z = (uint64_t)y;/' /opt/zig/lib/libc/musl/src/stdio/vfprintf.c
+        perl -0pi -e 's/(const low_to_high: \[limbs_len\]u32 = \@bitCast\()\@as\(I, \@intFromFloat\(a\)\)\);/$1if (signedness == .unsigned and limbs_len == 1)\n                \@as(I, \@truncate(\@as(u64, \@intFromFloat(a))))\n            else\n                \@as(I, \@intFromFloat(a)));/' \
+          /opt/zig/lib/compiler_rt/int_from_float.zig ;;
+esac
+case "$TARGET" in loongarch64-*f32) CROSS_CFLAGS="$CROSS_CFLAGS -fno-strict-float-cast-overflow"; CROSS_CXXFLAGS="$CROSS_CXXFLAGS -fno-strict-float-cast-overflow" ;; esac
 export CROSS_CC CROSS_CXX CROSS_AR CROSS_RANLIB CROSS_STRIP CROSS_OBJCOPY CROSS_LD
 
 # Linux and BSD: link mimalloc into every executable in place of libc's malloc. musl's
